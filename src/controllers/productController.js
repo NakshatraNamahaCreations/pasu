@@ -12,6 +12,13 @@ const deleteFile = (imageUrl) => {
   if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
 };
 
+// Medical fields allowed in create/update
+const MEDICAL_FIELDS = [
+  'manufacturer', 'composition', 'form', 'dosage',
+  'sideEffects', 'storageConditions', 'prescriptionRequired',
+  'countryOfOrigin', 'hsn',
+];
+
 // @route GET /api/products
 exports.getProducts = async (req, res) => {
   try {
@@ -64,10 +71,34 @@ exports.getProductById = async (req, res) => {
 // @route POST /api/products
 exports.createProduct = async (req, res) => {
   try {
-    const { name, description, keyPoints, price, comparePrice, category, videos, stock, isFeatured, tags } = req.body;
+    const {
+      name, description, keyPoints, price, comparePrice, category,
+      videos, stock, isFeatured, tags,
+      productType, variants,
+      manufacturer, composition, form, dosage, sideEffects,
+      storageConditions, prescriptionRequired, countryOfOrigin, hsn,
+    } = req.body;
 
-    if (!name || !description || !price || !category || !req.files || req.files.length === 0) {
-      return res.status(400).json({ message: 'Please provide all required fields and at least one image' });
+    if (!name || !description || !category) {
+      return res.status(400).json({ message: 'Please provide name, description and category' });
+    }
+    if (!req.files || req.files.length === 0) {
+      return res.status(400).json({ message: 'Please upload at least one image' });
+    }
+
+    const type = productType || 'single';
+
+    // Validate based on product type
+    if (type === 'single' && !price) {
+      return res.status(400).json({ message: 'Please provide a price for single products' });
+    }
+
+    let parsedVariants = [];
+    if (type === 'variant') {
+      parsedVariants = variants ? (typeof variants === 'string' ? JSON.parse(variants) : variants) : [];
+      if (parsedVariants.length === 0) {
+        return res.status(400).json({ message: 'Please provide at least one variant' });
+      }
     }
 
     let keyPointsArray = [];
@@ -84,11 +115,36 @@ exports.createProduct = async (req, res) => {
       publicId: file.filename,
     }));
 
-    const product = await Product.create({
-      name, description, keyPoints: keyPointsArray, price, comparePrice, category,
-      videos: videosArray, stock: parseInt(stock) || 0, isFeatured: isFeatured === 'true', images, tags: tagsArray,
-    });
+    const productData = {
+      name, description, category,
+      keyPoints: keyPointsArray,
+      videos: videosArray,
+      isFeatured: isFeatured === 'true',
+      images,
+      tags: tagsArray,
+      productType: type,
+      // Medical fields
+      manufacturer: manufacturer || '',
+      composition: composition || '',
+      form: form || 'Other',
+      dosage: dosage || '',
+      sideEffects: sideEffects || '',
+      storageConditions: storageConditions || '',
+      prescriptionRequired: prescriptionRequired === 'true',
+      countryOfOrigin: countryOfOrigin || '',
+      hsn: hsn || '',
+    };
 
+    if (type === 'variant') {
+      productData.variants = parsedVariants;
+      // price/stock/comparePrice are auto-derived in the pre-save hook
+    } else {
+      productData.price = parseFloat(price);
+      productData.comparePrice = comparePrice ? parseFloat(comparePrice) : undefined;
+      productData.stock = parseInt(stock) || 0;
+    }
+
+    const product = await Product.create(productData);
     const populatedProduct = await product.populate('category', 'name slug');
     res.status(201).json({ message: 'Product created successfully', product: populatedProduct });
   } catch (error) {
@@ -100,18 +156,50 @@ exports.createProduct = async (req, res) => {
 // @route PUT /api/products/:id
 exports.updateProduct = async (req, res) => {
   try {
-    const { name, description, keyPoints, price, comparePrice, videos, stock, isFeatured, tags } = req.body;
+    const {
+      name, description, keyPoints, price, comparePrice, videos, stock, isFeatured, tags,
+      productType, variants,
+      manufacturer, composition, form, dosage, sideEffects,
+      storageConditions, prescriptionRequired, countryOfOrigin, hsn,
+    } = req.body;
 
     let updateData = {};
+
     if (name) updateData.name = name;
     if (description) updateData.description = description;
-    if (price) updateData.price = price;
-    if (comparePrice) updateData.comparePrice = comparePrice;
     if (videos) updateData.videos = typeof videos === 'string' ? JSON.parse(videos) : videos;
-    if (stock !== undefined) updateData.stock = parseInt(stock);
     if (isFeatured !== undefined) updateData.isFeatured = isFeatured === 'true';
     if (tags) updateData.tags = typeof tags === 'string' ? JSON.parse(tags) : tags;
     if (keyPoints) updateData.keyPoints = typeof keyPoints === 'string' ? JSON.parse(keyPoints) : keyPoints;
+
+    // Medical fields
+    if (manufacturer !== undefined) updateData.manufacturer = manufacturer;
+    if (composition !== undefined) updateData.composition = composition;
+    if (form !== undefined) updateData.form = form;
+    if (dosage !== undefined) updateData.dosage = dosage;
+    if (sideEffects !== undefined) updateData.sideEffects = sideEffects;
+    if (storageConditions !== undefined) updateData.storageConditions = storageConditions;
+    if (prescriptionRequired !== undefined) updateData.prescriptionRequired = prescriptionRequired === 'true';
+    if (countryOfOrigin !== undefined) updateData.countryOfOrigin = countryOfOrigin;
+    if (hsn !== undefined) updateData.hsn = hsn;
+
+    // Handle product type and variant/price updates
+    if (productType) updateData.productType = productType;
+
+    if (productType === 'variant' || (!productType && variants)) {
+      const parsedVariants = variants ? (typeof variants === 'string' ? JSON.parse(variants) : variants) : [];
+      if (parsedVariants.length > 0) {
+        updateData.variants = parsedVariants;
+        // Sync root fields from first variant
+        updateData.price = parsedVariants[0].price;
+        updateData.comparePrice = parsedVariants[0].comparePrice;
+        updateData.stock = parsedVariants.reduce((sum, v) => sum + (parseInt(v.stock) || 0), 0);
+      }
+    } else {
+      if (price) updateData.price = parseFloat(price);
+      if (comparePrice !== undefined) updateData.comparePrice = parseFloat(comparePrice) || undefined;
+      if (stock !== undefined) updateData.stock = parseInt(stock);
+    }
 
     if (req.files && req.files.length > 0) {
       const newImages = req.files.map((file) => ({
@@ -146,12 +234,26 @@ exports.updateProduct = async (req, res) => {
 // @route PUT /api/products/:id/stock
 exports.updateProductStock = async (req, res) => {
   try {
-    const { stock } = req.body;
-    if (stock === undefined) return res.status(400).json({ message: 'Please provide stock value' });
+    const { stock, variantId, variantStock } = req.body;
 
-    const product = await Product.findByIdAndUpdate(req.params.id, { stock: parseInt(stock) }, { new: true });
+    const product = await Product.findById(req.params.id);
     if (!product) return res.status(404).json({ message: 'Product not found' });
 
+    if (product.productType === 'variant' && variantId) {
+      // Update a specific variant's stock
+      const variant = product.variants.id(variantId);
+      if (!variant) return res.status(404).json({ message: 'Variant not found' });
+      variant.stock = parseInt(variantStock);
+      // Sync root stock
+      product.stock = product.variants.reduce((sum, v) => sum + v.stock, 0);
+      product.price = product.variants[0]?.price || product.price;
+    } else if (stock !== undefined) {
+      product.stock = parseInt(stock);
+    } else {
+      return res.status(400).json({ message: 'Please provide stock value' });
+    }
+
+    await product.save();
     res.status(200).json({ message: 'Stock updated successfully', product });
   } catch (error) {
     res.status(500).json({ message: error.message });

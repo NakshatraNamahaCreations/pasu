@@ -17,21 +17,44 @@ exports.placeOrder = async (req, res) => {
     for (const item of items) {
       const product = await Product.findById(item.productId);
       if (!product) return res.status(404).json({ message: `Product ${item.productId} not found` });
-      if (product.stock < item.quantity) return res.status(400).json({ message: `Not enough stock for ${product.name}` });
 
-      const subtotal = product.price * item.quantity;
+      let price = product.price;
+      let variantId = null;
+      let variantLabel = '';
+
+      if (product.productType === 'variant' && item.variantId) {
+        // Variant product: use variant's price and stock
+        const variant = product.variants.id(item.variantId);
+        if (!variant) return res.status(404).json({ message: `Variant not found for ${product.name}` });
+        if (variant.stock < item.quantity) {
+          return res.status(400).json({ message: `Not enough stock for ${product.name} (${variant.label})` });
+        }
+        price = variant.price;
+        variantId = variant._id;
+        variantLabel = variant.label;
+        variant.stock -= item.quantity;
+      } else {
+        // Single product
+        if (product.stock < item.quantity) {
+          return res.status(400).json({ message: `Not enough stock for ${product.name}` });
+        }
+        product.stock -= item.quantity;
+      }
+
+      const subtotal = price * item.quantity;
       itemsTotal += subtotal;
 
       processedItems.push({
         product: product._id,
-        name: product.name,
+        variantId: variantId || null,
+        variantLabel: variantLabel || '',
+        name: variantLabel ? `${product.name} (${variantLabel})` : product.name,
         imageUrl: product.images[0]?.url || '',
-        price: product.price,
+        price,
         quantity: item.quantity,
         subtotal,
       });
 
-      product.stock -= item.quantity;
       await product.save();
     }
 
@@ -173,7 +196,15 @@ exports.updateOrderStatus = async (req, res) => {
     if (status === 'cancelled' && order.orderStatus !== 'cancelled') {
       for (const item of order.items) {
         const product = await Product.findById(item.product);
-        if (product) { product.stock += item.quantity; await product.save(); }
+        if (product) {
+          if (item.variantId) {
+            const variant = product.variants.id(item.variantId);
+            if (variant) variant.stock += item.quantity;
+          } else {
+            product.stock += item.quantity;
+          }
+          await product.save();
+        }
       }
     }
 
@@ -263,7 +294,15 @@ exports.cancelOrder = async (req, res) => {
 
     for (const item of order.items) {
       const product = await Product.findById(item.product);
-      if (product) { product.stock += item.quantity; await product.save(); }
+      if (product) {
+        if (item.variantId) {
+          const variant = product.variants.id(item.variantId);
+          if (variant) variant.stock += item.quantity;
+        } else {
+          product.stock += item.quantity;
+        }
+        await product.save();
+      }
     }
 
     order.orderStatus = 'cancelled';
