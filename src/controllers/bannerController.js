@@ -1,16 +1,10 @@
 const Banner = require('../models/Banner');
-const cloudinary = require('../config/cloudinary');
-
-const deleteCloudinaryImage = async (publicId) => {
-  if (!publicId) return;
-  try { await cloudinary.uploader.destroy(publicId); } catch (_) {}
-};
+const { uploadBuffer, deleteImage } = require('../utils/cloudinaryUpload');
 
 // @route GET /api/banners
 exports.getBanners = async (req, res) => {
   try {
-    const banners = await Banner.find({ isActive: true })
-      .sort({ sortOrder: 1, createdAt: -1 });
+    const banners = await Banner.find({ isActive: true }).sort({ sortOrder: 1, createdAt: -1 });
     res.status(200).json({ success: true, banners });
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -31,22 +25,21 @@ exports.getAllBanners = async (req, res) => {
 exports.createBanner = async (req, res) => {
   try {
     const { title, linkType, linkId } = req.body;
+    if (!title) return res.status(400).json({ message: 'Please provide a title' });
+    if (!req.file) return res.status(400).json({ message: 'Please provide an image' });
 
-    if (!title || !req.file) {
-      return res.status(400).json({ message: 'Please provide title and image' });
-    }
+    const { url, publicId } = await uploadBuffer(req.file.buffer, req.file.mimetype);
 
     const banner = await Banner.create({
       title,
-      imageUrl: req.file.path,          // Cloudinary secure URL
-      imagePublicId: req.file.filename, // Cloudinary public_id
+      imageUrl: url,
+      imagePublicId: publicId,
       linkType,
       linkId: linkId || null,
     });
 
     res.status(201).json({ message: 'Banner created successfully', banner });
   } catch (error) {
-    if (req.file) await deleteCloudinaryImage(req.file.filename);
     res.status(500).json({ message: error.message });
   }
 };
@@ -83,7 +76,7 @@ exports.deleteBanner = async (req, res) => {
     const banner = await Banner.findByIdAndDelete(req.params.id);
     if (!banner) return res.status(404).json({ message: 'Banner not found' });
 
-    await deleteCloudinaryImage(banner.imagePublicId);
+    await deleteImage(banner.imagePublicId);
     res.status(200).json({ message: 'Banner deleted successfully' });
   } catch (error) {
     res.status(500).json({ message: error.message });

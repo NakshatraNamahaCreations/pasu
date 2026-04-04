@@ -1,10 +1,5 @@
 const Product = require('../models/Product');
-const cloudinary = require('../config/cloudinary');
-
-const deleteCloudinaryImage = async (publicId) => {
-  if (!publicId) return;
-  try { await cloudinary.uploader.destroy(publicId); } catch (_) {}
-};
+const { uploadBuffer, deleteImage } = require('../utils/cloudinaryUpload');
 
 // @route GET /api/products
 exports.getProducts = async (req, res) => {
@@ -96,11 +91,13 @@ exports.createProduct = async (req, res) => {
     let videosArray = [];
     if (videos) videosArray = typeof videos === 'string' ? JSON.parse(videos) : videos;
 
-    // req.file.path = Cloudinary URL, req.file.filename = Cloudinary public_id
-    const images = req.files.map((file) => ({
-      url: file.path,
-      publicId: file.filename,
-    }));
+    // Upload all images to Cloudinary
+    const images = await Promise.all(
+      req.files.map(async (file) => {
+        const { url, publicId } = await uploadBuffer(file.buffer, file.mimetype);
+        return { url, publicId };
+      })
+    );
 
     const productData = {
       name, description, category,
@@ -133,9 +130,6 @@ exports.createProduct = async (req, res) => {
     const populatedProduct = await product.populate('category', 'name slug');
     res.status(201).json({ message: 'Product created successfully', product: populatedProduct });
   } catch (error) {
-    if (req.files) {
-      for (const file of req.files) await deleteCloudinaryImage(file.filename);
-    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -186,15 +180,17 @@ exports.updateProduct = async (req, res) => {
     }
 
     if (req.files && req.files.length > 0) {
-      const newImages = req.files.map((file) => ({
-        url: file.path,
-        publicId: file.filename,
-      }));
+      const newImages = await Promise.all(
+        req.files.map(async (file) => {
+          const { url, publicId } = await uploadBuffer(file.buffer, file.mimetype);
+          return { url, publicId };
+        })
+      );
 
       if (req.body.replaceImages === 'true') {
         const existing = await Product.findById(req.params.id);
         if (existing) {
-          for (const img of existing.images) await deleteCloudinaryImage(img.publicId);
+          for (const img of existing.images) await deleteImage(img.publicId);
         }
         updateData.images = newImages;
       } else {
@@ -205,18 +201,10 @@ exports.updateProduct = async (req, res) => {
     const product = await Product.findByIdAndUpdate(req.params.id, updateData, { new: true, runValidators: true })
       .populate('category', 'name slug');
 
-    if (!product) {
-      if (req.files) {
-        for (const file of req.files) await deleteCloudinaryImage(file.filename);
-      }
-      return res.status(404).json({ message: 'Product not found' });
-    }
+    if (!product) return res.status(404).json({ message: 'Product not found' });
 
     res.status(200).json({ message: 'Product updated successfully', product });
   } catch (error) {
-    if (req.files) {
-      for (const file of req.files) await deleteCloudinaryImage(file.filename);
-    }
     res.status(500).json({ message: error.message });
   }
 };
@@ -248,7 +236,7 @@ exports.updateProductStock = async (req, res) => {
   }
 };
 
-// @route PUT /api/products/:id/featured  — toggle isFeatured
+// @route PUT /api/products/:id/featured
 exports.toggleFeatured = async (req, res) => {
   try {
     const product = await Product.findById(req.params.id);

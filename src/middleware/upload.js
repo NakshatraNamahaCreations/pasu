@@ -1,14 +1,7 @@
 const multer = require('multer');
-const { CloudinaryStorage } = require('multer-storage-cloudinary');
-const cloudinary = require('../config/cloudinary');
 
-const storage = new CloudinaryStorage({
-  cloudinary,
-  params: {
-    folder: 'pasunanban',
-    allowed_formats: ['jpg', 'jpeg', 'png', 'webp'],
-  },
-});
+// Store file in memory — controllers upload to Cloudinary manually
+const storage = multer.memoryStorage();
 
 const fileFilter = (req, file, cb) => {
   if (file.mimetype.startsWith('image/')) {
@@ -24,22 +17,18 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
 });
 
-const uploadSingle = upload.single('image');
-const uploadMultiple = upload.array('images', 5);
-
-// Wrap uploadSingle to return proper JSON error instead of crashing
-const handleUploadSingle = (req, res, next) => {
-  uploadSingle(req, res, (err) => {
+const uploadSingle = (req, res, next) => {
+  upload.single('image')(req, res, (err) => {
     if (err) return res.status(400).json({ message: err.message });
     next();
   });
 };
 
-const handleUploadMultiple = (req, res, next) => {
-  uploadMultiple(req, res, (err) => {
+const uploadMultiple = (req, res, next) => {
+  upload.array('images', 5)(req, res, (err) => {
     if (err) return res.status(400).json({ message: err.message });
     next();
   });
 };
 
-module.exports = { uploadSingle: handleUploadSingle, uploadMultiple: handleUploadMultiple };
+module.exports = { uploadSingle, uploadMultiple };
