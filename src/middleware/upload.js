@@ -7,7 +7,6 @@ const storage = new CloudinaryStorage({
   params: {
     folder: 'pasunanban',
     allowed_formats: ['jpg', 'jpeg', 'png', 'webp'],
-    transformation: [{ quality: 'auto', fetch_format: 'auto' }],
   },
 });
 
@@ -25,10 +24,22 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
 });
 
-// Single image upload
 const uploadSingle = upload.single('image');
-
-// Multiple images upload (up to 5)
 const uploadMultiple = upload.array('images', 5);
 
-module.exports = { uploadSingle, uploadMultiple };
+// Wrap uploadSingle to return proper JSON error instead of crashing
+const handleUploadSingle = (req, res, next) => {
+  uploadSingle(req, res, (err) => {
+    if (err) return res.status(400).json({ message: err.message });
+    next();
+  });
+};
+
+const handleUploadMultiple = (req, res, next) => {
+  uploadMultiple(req, res, (err) => {
+    if (err) return res.status(400).json({ message: err.message });
+    next();
+  });
+};
+
+module.exports = { uploadSingle: handleUploadSingle, uploadMultiple: handleUploadMultiple };
