@@ -15,5 +15,6 @@ router.put('/me/password', auth, authController.changePassword);
 router.post('/me/addresses', auth, authController.addAddress);
 router.put('/me/addresses/:id', auth, authController.updateAddress);
 router.delete('/me/addresses/:id', auth, authController.deleteAddress);
+router.delete('/me', auth, authController.deleteAccount);
 
 module.exports = router;

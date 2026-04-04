@@ -254,3 +254,13 @@ exports.deleteAddress = async (req, res) => {
     res.status(500).json({ message: error.message });
   }
 };
+
+// @route DELETE /api/auth/me  — delete own account
+exports.deleteAccount = async (req, res) => {
+  try {
+    await User.findByIdAndDelete(req.user._id);
+    res.status(200).json({ message: 'Account deleted successfully' });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
