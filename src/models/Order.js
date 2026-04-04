@@ -119,11 +119,9 @@ const orderSchema = new mongoose.Schema(
 orderSchema.index({ user: 1 });
 orderSchema.index({ orderStatus: 1 });
 
-// Middleware to generate orderNumber before saving
-orderSchema.pre('save', async function (next) {
-  if (!this.isModified('orderNumber') && this.orderNumber) {
-    return next();
-  }
+// Middleware to generate orderNumber before validation (Mongoose 6+ runs validation before pre-save)
+orderSchema.pre('validate', async function (next) {
+  if (this.orderNumber) return next();   // already set (update path)
 
   try {
     if (!this.orderNumber) {
@@ -141,21 +139,22 @@ orderSchema.pre('save', async function (next) {
       this.orderNumber = `ORD-${dateStr}-${String(count + 1).padStart(4, '0')}`;
     }
 
-    // Add initial status to statusHistory
-    if (!this.statusHistory || this.statusHistory.length === 0) {
-      this.statusHistory = [
-        {
-          status: this.orderStatus,
-          updatedAt: new Date(),
-          note: 'Order placed',
-        },
-      ];
-    }
-
     next();
   } catch (error) {
     next(error);
   }
+});
+
+// Seed statusHistory on first save
+orderSchema.pre('save', function (next) {
+  if (this.isNew && (!this.statusHistory || this.statusHistory.length === 0)) {
+    this.statusHistory = [{
+      status: this.orderStatus,
+      updatedAt: new Date(),
+      note: 'Order placed',
+    }];
+  }
+  next();
 });
 
 module.exports = mongoose.model('Order', orderSchema);
