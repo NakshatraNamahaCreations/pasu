@@ -1,16 +1,9 @@
 const Banner = require('../models/Banner');
-const fs = require('fs');
-const path = require('path');
+const cloudinary = require('../config/cloudinary');
 
-const getBaseUrl = () => `http://localhost:${process.env.PORT || 5000}`;
-const getImageUrl = (filename) => `${getBaseUrl()}/uploads/${filename}`;
-
-const deleteFile = (imageUrl) => {
-  if (!imageUrl) return;
-  // Extract filename from full URL
-  imageUrl = imageUrl.replace(/^https?:\/\/[^/]+/, '');
-  const filePath = path.join(__dirname, '../../', imageUrl);
-  if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+const deleteCloudinaryImage = async (publicId) => {
+  if (!publicId) return;
+  try { await cloudinary.uploader.destroy(publicId); } catch (_) {}
 };
 
 // @route GET /api/banners
@@ -45,15 +38,15 @@ exports.createBanner = async (req, res) => {
 
     const banner = await Banner.create({
       title,
-      imageUrl: getImageUrl(req.file.filename),
-      imagePublicId: req.file.filename,
+      imageUrl: req.file.path,          // Cloudinary secure URL
+      imagePublicId: req.file.filename, // Cloudinary public_id
       linkType,
       linkId: linkId || null,
     });
 
     res.status(201).json({ message: 'Banner created successfully', banner });
   } catch (error) {
-    if (req.file) deleteFile(getImageUrl(req.file.filename));
+    if (req.file) await deleteCloudinaryImage(req.file.filename);
     res.status(500).json({ message: error.message });
   }
 };
@@ -90,7 +83,7 @@ exports.deleteBanner = async (req, res) => {
     const banner = await Banner.findByIdAndDelete(req.params.id);
     if (!banner) return res.status(404).json({ message: 'Banner not found' });
 
-    deleteFile(banner.imageUrl);
+    await deleteCloudinaryImage(banner.imagePublicId);
     res.status(200).json({ message: 'Banner deleted successfully' });
   } catch (error) {
     res.status(500).json({ message: error.message });

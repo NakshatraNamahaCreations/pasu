@@ -1,15 +1,9 @@
 const Category = require('../models/Category');
-const fs = require('fs');
-const path = require('path');
+const cloudinary = require('../config/cloudinary');
 
-const getBaseUrl = () => `http://localhost:${process.env.PORT || 5000}`;
-const getImageUrl = (filename) => `${getBaseUrl()}/uploads/${filename}`;
-
-const deleteFile = (imageUrl) => {
-  if (!imageUrl) return;
-  imageUrl = imageUrl.replace(/^https?:\/\/[^/]+/, '');
-  const filePath = path.join(__dirname, '../../', imageUrl);
-  if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+const deleteCloudinaryImage = async (publicId) => {
+  if (!publicId) return;
+  try { await cloudinary.uploader.destroy(publicId); } catch (_) {}
 };
 
 // @route GET /api/categories
@@ -53,13 +47,13 @@ exports.createCategory = async (req, res) => {
 
     const category = await Category.create({
       name,
-      imageUrl: getImageUrl(req.file.filename),
-      imagePublicId: req.file.filename,
+      imageUrl: req.file.path,        // Cloudinary secure URL
+      imagePublicId: req.file.filename, // Cloudinary public_id
     });
 
     res.status(201).json({ message: 'Category created successfully', category });
   } catch (error) {
-    if (req.file) deleteFile(getImageUrl(req.file.filename));
+    if (req.file) await deleteCloudinaryImage(req.file.filename);
     res.status(500).json({ message: error.message });
   }
 };
@@ -72,23 +66,23 @@ exports.updateCategory = async (req, res) => {
     if (name) updateData.name = name;
 
     if (req.file) {
-      const category = await Category.findById(req.params.id);
-      if (category) deleteFile(category.imageUrl);
+      const existing = await Category.findById(req.params.id);
+      if (existing) await deleteCloudinaryImage(existing.imagePublicId);
 
-      updateData.imageUrl = getImageUrl(req.file.filename);
+      updateData.imageUrl = req.file.path;
       updateData.imagePublicId = req.file.filename;
     }
 
     const category = await Category.findByIdAndUpdate(req.params.id, updateData, { new: true, runValidators: true });
 
     if (!category) {
-      if (req.file) deleteFile(getImageUrl(req.file.filename));
+      if (req.file) await deleteCloudinaryImage(req.file.filename);
       return res.status(404).json({ message: 'Category not found' });
     }
 
     res.status(200).json({ message: 'Category updated successfully', category });
   } catch (error) {
-    if (req.file) deleteFile(getImageUrl(req.file.filename));
+    if (req.file) await deleteCloudinaryImage(req.file.filename);
     res.status(500).json({ message: error.message });
   }
 };
@@ -99,7 +93,7 @@ exports.deleteCategory = async (req, res) => {
     const category = await Category.findByIdAndDelete(req.params.id);
     if (!category) return res.status(404).json({ message: 'Category not found' });
 
-    deleteFile(category.imageUrl);
+    await deleteCloudinaryImage(category.imagePublicId);
     res.status(200).json({ message: 'Category deleted successfully' });
   } catch (error) {
     res.status(500).json({ message: error.message });
